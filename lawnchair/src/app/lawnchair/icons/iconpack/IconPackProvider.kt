@@ -3,7 +3,10 @@ package app.lawnchair.icons.iconpack
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Process
@@ -78,7 +81,12 @@ class IconPackProvider @Inject constructor(
             val file = File(File(context.filesDir, CUSTOM_ICONS_DIR), fileName)
             if (!file.exists()) return null
             val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: return null
-            BitmapDrawable(context.resources, bitmap)
+            val bitmapDrawable = BitmapDrawable(context.resources, bitmap)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                AdaptiveIconDrawable(ColorDrawable(Color.TRANSPARENT), bitmapDrawable)
+            } else {
+                bitmapDrawable
+            }
         }.getOrNull()
     }
 
