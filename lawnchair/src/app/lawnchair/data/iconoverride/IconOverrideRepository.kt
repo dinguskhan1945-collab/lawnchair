@@ -3,6 +3,7 @@ package app.lawnchair.data.iconoverride
 import android.content.Context
 import android.os.UserHandle
 import app.lawnchair.data.AppDatabase
+import app.lawnchair.icons.iconpack.IconPackProvider
 import app.lawnchair.icons.picker.IconPickerItem
 import com.android.launcher3.LauncherAppState
 import com.android.launcher3.dagger.ApplicationContext
@@ -11,6 +12,7 @@ import com.android.launcher3.dagger.LauncherAppSingleton
 import com.android.launcher3.util.ComponentKey
 import com.android.launcher3.util.DaggerSingletonObject
 import com.android.launcher3.util.SafeCloseable
+import java.io.File
 import java.util.concurrent.ConcurrentLinkedQueue
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineName
@@ -52,17 +54,21 @@ class IconOverrideRepository @Inject constructor(
     }
 
     suspend fun setOverride(target: ComponentKey, item: IconPickerItem) {
+        val previous = _overridesMap[target]
         dao.insert(IconOverride(target, item))
         // Keep the in-memory map in sync before any icon reload. The Room Flow update is
         // async and can race with onAppIconChanged / forceReload, leaving stale icons cached.
         _overridesMap = _overridesMap + (target to item)
         updatePackageQueue.offer(target)
+        deleteLocalIconIfUnused(previous)
     }
 
     suspend fun deleteOverride(target: ComponentKey) {
+        val previous = _overridesMap[target]
         dao.delete(target)
         _overridesMap = _overridesMap - target
         updatePackageQueue.offer(target)
+        deleteLocalIconIfUnused(previous)
     }
 
     fun observeTarget(target: ComponentKey) = dao.observeTarget(target)
@@ -87,7 +93,30 @@ class IconOverrideRepository @Inject constructor(
     suspend fun deleteAll() {
         dao.deleteAll()
         _overridesMap = emptyMap()
+        clearAllLocalIcons()
         LauncherAppState.getInstance(context).model.reloadIfActive()
+    }
+
+    private fun deleteLocalIconIfUnused(item: IconPickerItem?) {
+        if (item == null || item.packPackageName != IconPackProvider.LOCAL_ICON_PACK) return
+        val fileName = item.drawableName
+        val stillInUse = _overridesMap.values.any {
+            it.packPackageName == IconPackProvider.LOCAL_ICON_PACK && it.drawableName == fileName
+        }
+        if (stillInUse) return
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                File(File(context.filesDir, IconPackProvider.CUSTOM_ICONS_DIR), fileName).delete()
+            }
+        }
+    }
+
+    private fun clearAllLocalIcons() {
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                File(context.filesDir, IconPackProvider.CUSTOM_ICONS_DIR).deleteRecursively()
+            }
+        }
     }
 
     private fun updatePackageIcons(target: ComponentKey) {
