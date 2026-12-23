@@ -2,6 +2,8 @@ package app.lawnchair.icons.iconpack
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Process
@@ -14,6 +16,7 @@ import com.android.launcher3.dagger.LauncherAppSingleton
 import com.android.launcher3.icons.ClockDrawableWrapper
 import com.android.launcher3.util.DaggerSingletonObject
 import com.android.launcher3.util.SafeCloseable
+import java.io.File
 import javax.inject.Inject
 
 @LauncherAppSingleton
@@ -42,11 +45,16 @@ class IconPackProvider @Inject constructor(
     }
 
     fun getClockMetadata(iconEntry: IconEntry): ClockMetadata? {
+        if (iconEntry.packPackageName == LOCAL_ICON_PACK) return null
         val iconPack = getIconPackOrSystem(iconEntry.packPackageName) ?: return null
         return iconPack.getClock(iconEntry)
     }
 
     fun getDrawable(iconEntry: IconEntry, iconDpi: Int, user: UserHandle): Drawable? {
+        if (iconEntry.packPackageName == LOCAL_ICON_PACK) {
+            return loadLocalDrawable(iconEntry.name)
+        }
+
         val iconPack = getIconPackOrSystem(iconEntry.packPackageName) ?: return null
         iconPack.loadBlocking()
         val drawable = iconPack.getIcon(iconEntry, iconDpi) ?: return null
@@ -65,11 +73,23 @@ class IconPackProvider @Inject constructor(
         return drawable
     }
 
+    private fun loadLocalDrawable(fileName: String): Drawable? {
+        return runCatching {
+            val file = File(File(context.filesDir, CUSTOM_ICONS_DIR), fileName)
+            if (!file.exists()) return null
+            val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: return null
+            BitmapDrawable(context.resources, bitmap)
+        }.getOrNull()
+    }
+
     override fun close() {
         TODO("Not yet implemented")
     }
 
     companion object {
+        const val LOCAL_ICON_PACK = "__local_gallery__"
+        const val CUSTOM_ICONS_DIR = "custom_icons"
+
         @JvmField
         val INSTANCE = DaggerSingletonObject(LauncherAppComponent::getIconPackProvider)
     }
