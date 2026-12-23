@@ -104,21 +104,24 @@ fun IconPickerPreference(
                     BitmapFactory.decodeStream(input)
                 } ?: return@runCatching null
 
-                val maxSize = 512
-                val scale = minOf(
-                    maxSize.toFloat() / rawBitmap.width,
-                    maxSize.toFloat() / rawBitmap.height,
-                    1f,
-                )
-                val finalBitmap = if (scale < 1f) {
-                    Bitmap.createScaledBitmap(
-                        rawBitmap,
-                        (rawBitmap.width * scale).toInt().coerceAtLeast(1),
-                        (rawBitmap.height * scale).toInt().coerceAtLeast(1),
-                        true,
-                    ).also { rawBitmap.recycle() }
+                // Auto 1:1 center-crop so rectangular images never look stretched
+                val squareSize = minOf(rawBitmap.width, rawBitmap.height)
+                val xOffset = (rawBitmap.width - squareSize) / 2
+                val yOffset = (rawBitmap.height - squareSize) / 2
+                val croppedBitmap = if (rawBitmap.width != rawBitmap.height) {
+                    Bitmap.createBitmap(rawBitmap, xOffset, yOffset, squareSize, squareSize)
+                        .also { rawBitmap.recycle() }
                 } else {
                     rawBitmap
+                }
+
+                // Scale down to 512x512 max for fast loading and low RAM usage
+                val maxSize = 512
+                val finalBitmap = if (squareSize > maxSize) {
+                    Bitmap.createScaledBitmap(croppedBitmap, maxSize, maxSize, true)
+                        .also { croppedBitmap.recycle() }
+                } else {
+                    croppedBitmap
                 }
 
                 val iconsDir = File(context.filesDir, IconPackProvider.CUSTOM_ICONS_DIR).apply { mkdirs() }
