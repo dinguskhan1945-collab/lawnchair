@@ -2,10 +2,13 @@ package app.lawnchair.ui.preferences.destinations
 
 import android.content.Intent
 import android.content.pm.LauncherApps
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.drawable.Drawable
 import android.os.Process
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -26,6 +29,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,6 +42,7 @@ import app.lawnchair.icons.iconpack.CustomIconPack
 import app.lawnchair.icons.iconpack.IconPack
 import app.lawnchair.icons.iconpack.IconPackProvider
 import app.lawnchair.icons.picker.IconPickerItem
+import app.lawnchair.icons.picker.IconType
 import app.lawnchair.icons.picker.filter
 import app.lawnchair.ui.OverflowMenu
 import app.lawnchair.ui.preferences.components.layout.PreferenceGroupDescription
@@ -49,9 +54,11 @@ import app.lawnchair.ui.util.resultSender
 import app.lawnchair.util.requireSystemService
 import com.android.launcher3.R
 import com.google.accompanist.drawablepainter.rememberDrawablePainter
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun IconPickerPreference(
@@ -59,6 +66,7 @@ fun IconPickerPreference(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val iconPack = remember {
         IconPackProvider.INSTANCE.get(context).getIconPackOrSystem(packageName)
     }
@@ -86,6 +94,55 @@ fun IconPickerPreference(
         onClickItem(entry)
     }
 
+    val galleryLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        coroutineScope.launch(Dispatchers.IO) {
+            val savedFileName = runCatching {
+                val rawBitmap = context.contentResolver.openInputStream(uri)?.use { input ->
+                    BitmapFactory.decodeStream(input)
+                } ?: return@runCatching null
+
+                val maxSize = 512
+                val scale = minOf(
+                    maxSize.toFloat() / rawBitmap.width,
+                    maxSize.toFloat() / rawBitmap.height,
+                    1f,
+                )
+                val finalBitmap = if (scale < 1f) {
+                    Bitmap.createScaledBitmap(
+                        rawBitmap,
+                        (rawBitmap.width * scale).toInt().coerceAtLeast(1),
+                        (rawBitmap.height * scale).toInt().coerceAtLeast(1),
+                        true,
+                    ).also { rawBitmap.recycle() }
+                } else {
+                    rawBitmap
+                }
+
+                val iconsDir = File(context.filesDir, IconPackProvider.CUSTOM_ICONS_DIR).apply { mkdirs() }
+                val destFile = File(iconsDir, "icon_${System.currentTimeMillis()}.png")
+                destFile.outputStream().use { out ->
+                    finalBitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                }
+                finalBitmap.recycle()
+                destFile.name
+            }.getOrNull() ?: return@launch
+
+            withContext(Dispatchers.Main) {
+                onClickItem(
+                    IconPickerItem(
+                        packPackageName = IconPackProvider.LOCAL_ICON_PACK,
+                        drawableName = savedFileName,
+                        label = "Gallery Icon",
+                        type = IconType.Normal,
+                    ),
+                )
+            }
+        }
+    }
+
     PreferenceSearchScaffold(
         value = searchQuery,
         modifier = modifier,
@@ -97,17 +154,31 @@ fun IconPickerPreference(
             )
         },
         actions = {
-            if (pickerComponent != null) {
-                OverflowMenu {
-                    DropdownMenuItem(onClick = {
-                        val intent = Intent("com.novalauncher.THEME")
-                            .addCategory("com.novalauncher.category.CUSTOM_ICON_PICKER")
-                            .setComponent(pickerComponent)
-                        pickerLauncher.launch(intent)
+            OverflowMenu {
+                DropdownMenuItem(
+                    onClick = {
+                        galleryLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                        )
                         hideMenu()
-                    }, text = {
-                        Text(text = stringResource(id = R.string.icon_pack_external_picker))
-                    })
+                    },
+                    text = {
+                        Text(text = "Pick from Gallery")
+                    },
+                )
+                if (pickerComponent != null) {
+                    DropdownMenuItem(
+                        onClick = {
+                            val intent = Intent("com.novalauncher.THEME")
+                                .addCategory("com.novalauncher.category.CUSTOM_ICON_PICKER")
+                                .setComponent(pickerComponent)
+                            pickerLauncher.launch(intent)
+                            hideMenu()
+                        },
+                        text = {
+                            Text(text = stringResource(id = R.string.icon_pack_external_picker))
+                        },
+                    )
                 }
             }
         },
