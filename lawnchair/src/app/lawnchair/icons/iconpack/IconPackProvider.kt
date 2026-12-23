@@ -8,6 +8,7 @@ import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.InsetDrawable
 import android.os.Build
 import android.os.Process
 import android.os.UserHandle
@@ -83,7 +84,12 @@ class IconPackProvider @Inject constructor(
             val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: return null
             val bitmapDrawable = BitmapDrawable(context.resources, bitmap)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                AdaptiveIconDrawable(ColorDrawable(Color.TRANSPARENT), bitmapDrawable)
+                val extraInset = AdaptiveIconDrawable.getExtraInsetFraction()
+                val insetFraction = extraInset / (1f + 2f * extraInset)
+                AdaptiveIconDrawable(
+                    ColorDrawable(Color.TRANSPARENT),
+                    InsetDrawable(bitmapDrawable, insetFraction),
+                )
             } else {
                 bitmapDrawable
             }
