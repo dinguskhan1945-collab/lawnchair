@@ -125,4 +125,211 @@ fun IconPickerPreference(
                         ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
                         ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
                         ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.postScale(-1f, 1f)
-                        ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.post
+                        ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.postScale(1f, -1f)
+                        ExifInterface.ORIENTATION_TRANSPOSE -> {
+                            matrix.postRotate(90f)
+                            matrix.postScale(-1f, 1f)
+                        }
+                        ExifInterface.ORIENTATION_TRANSVERSE -> {
+                            matrix.postRotate(270f)
+                            matrix.postScale(-1f, 1f)
+                        }
+                    }
+                    if (!matrix.isIdentity) {
+                        Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+                            .also { decoded.recycle() }
+                    } else {
+                        decoded
+                    }
+                }
+
+                // Auto 1:1 center-crop so rectangular images never look stretched
+                val squareSize = minOf(rawBitmap.width, rawBitmap.height)
+                val xOffset = (rawBitmap.width - squareSize) / 2
+                val yOffset = (rawBitmap.height - squareSize) / 2
+                val croppedBitmap = if (rawBitmap.width != rawBitmap.height) {
+                    Bitmap.createBitmap(rawBitmap, xOffset, yOffset, squareSize, squareSize)
+                        .also { rawBitmap.recycle() }
+                } else {
+                    rawBitmap
+                }
+
+                // Scale down to 512x512 max for fast loading and low RAM usage
+                val maxSize = 512
+                val finalBitmap = if (squareSize > maxSize) {
+                    Bitmap.createScaledBitmap(croppedBitmap, maxSize, maxSize, true)
+                        .also { croppedBitmap.recycle() }
+                } else {
+                    croppedBitmap
+                }
+
+                val iconsDir = File(context.filesDir, IconPackProvider.CUSTOM_ICONS_DIR).apply { mkdirs() }
+                val destFile = File(iconsDir, "icon_${System.currentTimeMillis()}.png")
+                destFile.outputStream().use { out ->
+                    finalBitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                }
+                finalBitmap.recycle()
+                destFile.name
+            }.getOrNull() ?: return@launch
+
+            withContext(Dispatchers.Main) {
+                onClickItem(
+                    IconPickerItem(
+                        packPackageName = IconPackProvider.LOCAL_ICON_PACK,
+                        drawableName = savedFileName,
+                        label = "Gallery Icon",
+                        type = IconType.Normal,
+                    ),
+                )
+            }
+        }
+    }
+
+    PreferenceSearchScaffold(
+        value = searchQuery,
+        modifier = modifier,
+        onValueChange = { searchQuery = it },
+        placeholder = {
+            Text(
+                text = iconPack.label,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+        actions = {
+            OverflowMenu {
+                DropdownMenuItem(
+                    onClick = {
+                        galleryLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
+                        )
+                        hideMenu()
+                    },
+                    text = {
+                        Text(text = "Pick from Gallery")
+                    },
+                )
+                if (pickerComponent != null) {
+                    DropdownMenuItem(
+                        onClick = {
+                            val intent = Intent("com.novalauncher.THEME")
+                                .addCategory("com.novalauncher.category.CUSTOM_ICON_PICKER")
+                                .setComponent(pickerComponent)
+                            pickerLauncher.launch(intent)
+                            hideMenu()
+                        },
+                        text = {
+                            Text(text = stringResource(id = R.string.icon_pack_external_picker))
+                        },
+                    )
+                }
+            }
+        },
+    ) {
+        val scaffoldPadding = it
+
+        IconPickerGrid(
+            scaffoldPadding = scaffoldPadding,
+            iconPack = iconPack,
+            searchQuery = searchQuery,
+            onClickItem = onClickItem,
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun IconPickerGrid(
+    scaffoldPadding: PaddingValues,
+    iconPack: IconPack,
+    searchQuery: String,
+    modifier: Modifier = Modifier,
+    onClickItem: (item: IconPickerItem) -> Unit,
+) {
+    var loadFailed by remember { mutableStateOf(false) }
+    val categoriesFlow = remember {
+        iconPack.getAllIcons()
+            .catch { loadFailed = true }
+    }
+    val categories by categoriesFlow.collectAsStateWithLifecycle(emptyList())
+    val filteredCategories by remember(searchQuery) {
+        derivedStateOf {
+            categories.asSequence()
+                .map { it.filter(searchQuery) }
+                .filter { it.items.isNotEmpty() }
+                .toList()
+        }
+    }
+
+    val density = LocalDensity.current
+    val gridLayout = remember {
+        LazyGridLayout(
+            minWidth = 56.dp,
+            gapWidth = 16.dp,
+            density = density,
+        )
+    }
+    val numColumns by gridLayout.numColumns
+    PreferenceLazyColumn(scaffoldPadding, modifier = modifier.then(gridLayout.onSizeChanged())) {
+        if (numColumns != 0) {
+            filteredCategories.forEach { category ->
+                stickyHeader {
+                    Text(
+                        text = category.title,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surface)
+                            .padding(16.dp),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                verticalGridItems(
+                    modifier = Modifier
+                        .padding(horizontal = 8.dp),
+                    items = category.items,
+                    numColumns = numColumns,
+                ) { _, item ->
+                    IconPreview(
+                        iconPack = iconPack,
+                        iconItem = item,
+                    ) {
+                        onClickItem(item)
+                    }
+                }
+            }
+        }
+        if (loadFailed) {
+            item {
+                PreferenceGroupDescription(
+                    description = stringResource(id = R.string.icon_picker_load_failed),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun IconPreview(
+    iconPack: IconPack,
+    iconItem: IconPickerItem,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val drawable by produceState<Drawable?>(initialValue = null, iconPack, iconItem) {
+        launch(Dispatchers.IO) {
+            value = iconPack.getIcon(iconItem.toIconEntry(), 0)
+        }
+    }
+    Box(
+        modifier = modifier
+            .clip(MaterialTheme.shapes.small)
+            .clickable(onClick = onClick)
+            .padding(8.dp),
+    ) {
+        Image(
+            painter = rememberDrawablePainter(drawable),
+            contentDescription = iconItem.drawableName,
+            modifier = Modifier.aspectRatio(1f),
+        )
+    }
+}
