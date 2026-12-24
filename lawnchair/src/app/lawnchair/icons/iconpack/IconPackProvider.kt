@@ -36,7 +36,7 @@ class IconPackProvider @Inject constructor(
     }
 
     fun getIconPack(packageName: String): IconPack? {
-        if (packageName.isEmpty()) {
+        if (packageName.isEmpty() || packageName == LOCAL_ICON_PACK) {
             return null
         }
         return iconPacks.getOrPut(packageName) {
